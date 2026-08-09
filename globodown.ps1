@@ -106,7 +106,7 @@ foreach ($grupo in $streamsAgrupados) {
     $programIdDisplay = if ($programIdMap.ContainsKey($bitrateVariant)) {
         $programIdMap[$bitrateVariant]
     } else {
-        "N/A (Não Mapeado)"
+        "N/A (Não Mapeado)`n"
     }
 
     $bitrateKbs = if ($bitrateVariant) { Format-Bitrate $bitrateVariant } else { 'N/A' }
@@ -116,26 +116,31 @@ foreach ($grupo in $streamsAgrupados) {
     
     $resolucaoCabecalho = ""
     if ($videoStream -and $videoStream.height) {
-        # Formata a altura (ex: 720p)
-        $resolucaoCabecalho = "$($videoStream.height)p"
+        $altura = [int]$videoStream.height
+        $resolucaoCabecalho = "$($altura)p"
+
+        # Lógica de cores solicitada
+        if ($altura -ge 720) { $corResolucao = "Green" }
+        elseif ($altura -ge 480) { $corResolucao = "Yellow" }
+        else { $corResolucao = "Red" }
     } else {
         $resolucaoCabecalho = "N/A"
     }
     
 
-    Write-Host "┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    Write-Host "┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓"
     Write-Host "┃" -NoNewline
     Write-Host -NoNewline "PROGRAM ID: " -ForegroundColor Magenta
     write-Host -NoNewline "$programIdDisplay" -ForegroundColor Yellow
     
     # 3. Adiciona a Resolução ao lado do ID (destacada)
     if ($resolucaoCabecalho -ne "N/A") {
-        Write-Host "                                                             $resolucaoCabecalho" -ForegroundColor Green
+        Write-Host "                                                             $resolucaoCabecalho" -ForegroundColor $corResolucao
     } 
-    Write-Host "┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    Write-Host "┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫"
 
     # Itera sobre os streams dentro deste programa
-    foreach ($stream in $grupo.Group) {
+    foreach ($stream in ($grupo.Group | Sort-Object codec_type)) {
         $indiceStream = $stream.index
         $tipoCodec = $stream.codec_type
         $nomeCodec = $stream.codec_name
@@ -157,8 +162,26 @@ foreach ($grupo in $streamsAgrupados) {
         # Adiciona informações específicas do tipo de stream
         switch ($tipoCodec) {
             "video" {
+
+
+		# 1. Pega a fração (ex: 30/1 ou 60000/1001)
+		$fps = "N/A"
+		if ($stream.avg_frame_rate -and $stream.avg_frame_rate -ne "0/0") {
+	        	# Divide a string na barra '/'
+    			$parts = $stream.avg_frame_rate.Split('/')
+    
+    			# Se houver dois números e o de baixo não for zero, faz a divisão
+    			if ($parts.Count -eq 2 -and [double]$parts[1] -ne 0) {
+        			$fpsNum = [double]$parts[0] / [double]$parts[1]
+        
+        			# Arredonda para 2 casas decimais (ex: 29.97)
+        			$fps = [math]::Round($fpsNum, 2)
+    			}
+		}
+
                 $resolucao = "$($stream.width)x$($stream.height)" 
                 $linhaSaida += " | Resolução: $resolucao"
+		$linhaSaida += " | ${fps} fps"
                 
                 # --- LÓGICA DE FALLBACK APLICADA AQUI ---
                 $bitrateDisplay = $bitrateStreamKbs
@@ -182,9 +205,25 @@ foreach ($grupo in $streamsAgrupados) {
                 # ----------------------------------------
             }
             "audio" {
-                $canais = if ($stream.channels) { $stream.channels } else { 'N/A' }
-                $linhaSaida += " | $canais canais"
-                $linhaSaida += " | Bitrate: $bitrateStreamKbs kb/s" # Áudio usa o bitrate do stream.
+                $canaisRaw = if ($stream.channels) { [int]$stream.channels } else { 0 }
+		$canaisTexto = switch ($canaisRaw) {
+    			1 { "1.0 Mono" }
+    			2 { "2.0 Estéreo" }
+    			6 { "5.1 Surround" }
+    			8 { "7.1 Surround" }
+    			default { "$canaisRaw canais" }
+		}
+		
+		$canais = if ($stream.channels) { $stream.channels } else { 'N/A' }
+		# ÁUDIO: Sample Rate formatado com separador de milhar (ex: 48.000 Hz)
+            	$sampleRateRaw = if ($stream.sample_rate) { [int]$stream.sample_rate } else { 0 }
+            	$sampleRateFormatado = if ($sampleRateRaw -gt 0) { "{0:N0} Hz" -f $sampleRateRaw } else { "N/A" }
+            
+            	# Ajustando para o padrão brasileiro (ponto no milhar)
+            	$sampleRateFinal = $sampleRateFormatado.Replace(",", ".")
+
+                $linhaSaida += " | $canaisTexto"
+                $linhaSaida += " | $sampleRateFinal"
             }
 
         }
@@ -196,7 +235,7 @@ foreach ($grupo in $streamsAgrupados) {
         Write-Host $linhaSaida
     }
 
-    Write-Host "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+    Write-Host "┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛"
     Write-Host ''
 
 }
@@ -247,24 +286,16 @@ foreach ($grupo in $streamsAgrupados) {
             Write-Host "                    ESCOLHA DA NOVELA                    " -ForegroundColor DarkYellow
             Write-Host ('━' * 80) -ForegroundColor White
 	    Write-Host ''
-            Write-Host "   1. Caras e Bocas"
-            Write-Host "   2. Celebridade"
-            Write-Host "   3. Fina Estampa"
-            Write-Host "   4. Hipertensão"
-            Write-Host "   5. Por Amor"
-            Write-Host "   6. Quatro por Quatro"
+            Write-Host "   1. Anjo Mau"
+            Write-Host "   2. Vale Tudo"
 	    Write-Host ''
             Write-Host "   7. Voltar"
             Write-Host ''
             $NOVELA_OPCAO = Read-Host "Digite o número da Novela"
             if ($NOVELA_OPCAO -eq '7') { break }
             switch ($NOVELA_OPCAO) {
-                '1' { $NOME_NOVELA = 'Caras e Bocas' }
-                '2' { $NOME_NOVELA = 'Celebridade' }
-                '3' { $NOME_NOVELA = 'Fina Estampa' }
-                '4' { $NOME_NOVELA = 'Hipertensão' }
-                '5' { $NOME_NOVELA = 'Por Amor' }
-                '6' { $NOME_NOVELA = 'Quatro por Quatro' }
+                '1' { $NOME_NOVELA = 'Anjo Mau' }
+                '2' { $NOME_NOVELA = 'Vale Tudo' }
                 default {
                     Write-Host "Opção de Novela inválida." -ForegroundColor Red
                     Start-Sleep -Seconds 2
